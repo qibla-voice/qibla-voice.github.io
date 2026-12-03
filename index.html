@@ -91,11 +91,11 @@ function headingFromEuler(alpha,beta,gamma){
   var h=deg(Math.atan2(x,y));
   return (h+360)%360;
 }
-var ALIGNED=5;
+var ALIGNED=3,ALIGNED_LEAVE=6; // hysteresis: enter facing at 3, leave only beyond 6
 // returns {zone, text, side}
-function guidance(d){
+function guidance(d,wasOk){
   var a=Math.abs(d);
-  if(a<=ALIGNED)return {zone:'ok',side:0,text:'أنت في اتجاه القبلة'};
+  if(a<=(wasOk?ALIGNED_LEAVE:ALIGNED))return {zone:'ok',side:0,text:'أنت في اتجاه القبلة'};
   var side=d>0?1:-1, w=d>0?'يمين':'شمال';
   if(a<=20)return {zone:'near',side:side,text:'لف '+w+' قليلا'};
   if(a<=60)return {zone:'mid',side:side,text:'لف '+w};
@@ -297,7 +297,7 @@ function tick(){
     }
     return;
   }
-  var a=Math.abs(d),g=guidance(d);
+  var a=Math.abs(d),g=guidance(d,state.lastZone==='ok');
   setStatus(g.text+' ('+Math.round(a)+' درجة). اتجاه القبلة '+Math.round(state.bearing)+' درجة من الشمال.');
   // speech: on zone change, or every 3s while not aligned; aligned: say once on entering, then again after 10s
   if(isOn('optSpeech')){
@@ -321,7 +321,7 @@ function tick(){
   }else stopContinuous();
   // vibration
   var vi=g.zone==='ok'?600:beepInterval(a);
-  if(now-state.lastVibAt>=vi){vibrate(vibPattern(a));state.lastVibAt=now}
+  if(now-state.lastVibAt>=vi){vibrate(vibPattern(g.zone==='ok'?0:a));state.lastVibAt=now}
   state.lastZone=g.zone;
 }
 function start(){
@@ -362,7 +362,7 @@ startBtn.addEventListener('click',start);
 $('say').addEventListener('click',function(){
   var d=currentDiff();
   if(d==null){speak('لسه ما عرفتش الاتجاه. اضغط ابدأ وانتظر.',true);return}
-  speak(guidance(d).text+'. '+Math.round(Math.abs(d))+' درجة.',true);
+  speak(guidance(d,state.lastZone==='ok').text+'. '+Math.round(Math.abs(d))+' درجة.',true);
 });
 $('test').addEventListener('click',function(){
   ensureAudio();
