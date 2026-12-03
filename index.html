@@ -39,7 +39,7 @@ h2{font-size:24px;margin:16px 0 4px}
 <button id="optVib" class="tog on" type="button"></button>
 <button class="small" id="say" type="button" aria-label="قل لي الاتجاه الآن">قل لي الاتجاه الآن</button>
 <button class="small" id="test" type="button" aria-label="جرّب الصوت والنغمة والاهتزاز">جرّب الصوت والنغمة والاهتزاز</button>
-<p class="note">قبل الاستخدام: حرّك الموبايل في الهوا على شكل رقم ٨ كذا مرة لمعايرة البوصلة، وابعد عن الحديد والمغناطيس وغطاء الموبايل المغناطيسي. خلي الشاشة مفتوحة طول ما بتستخدمه.</p>
+<p class="note">قبل الاستخدام: امسك الموبايل مفرود، وابعد عن الحديد والمغناطيس وغطاء الموبايل المغناطيسي. خلي الشاشة مفتوحة طول ما بتستخدمه.</p>
 <p class="note" id="info"></p>
 </main>
 <script>
@@ -131,7 +131,7 @@ Object.keys(opts).forEach(function(id){
   });
 });
 var statusEl=$('status'),startBtn=$('start');
-var state={running:false,pos:null,bearing:null,heading:null,lastHeadingAt:0,lastSpoken:'',lastSpokeAt:0,lastZone:'',lastBeepAt:0,lastVibAt:0,watchId:null,tick:null,alignedSince:0,lastAlignedSpeech:0};
+var state={running:false,pos:null,bearing:null,heading:null,lastHeadingAt:0,lastSpoken:'',lastSpokeAt:0,lastZone:'',lastBeepAt:0,lastVibAt:0,watchId:null,tick:null,alignedSince:0,lastAlignedSpeech:0,jumps:[],spinHinted:false,lastRaw:null};
 var actx=null,osc=null,gainNode=null,panner=null,continuousOn=false;
 
 function setStatus(t){statusEl.textContent=t}
@@ -196,6 +196,25 @@ function onOrientation(e){
     }
   }
   if(h==null)return;
+  // unstable / poor accuracy check: hint once per start
+  var bad=(typeof e.webkitCompassAccuracy==='number'&&(e.webkitCompassAccuracy<0||e.webkitCompassAccuracy>30));
+  if(state.lastRaw!=null){
+    state.jumps.push(Math.abs(diffAngle(h,state.lastRaw)));
+    if(state.jumps.length>40)state.jumps.shift();
+  }
+  state.lastRaw=h;
+  if(!state.spinHinted&&state.running){
+    var unstable=false;
+    if(state.jumps.length>=30){
+      var sum=0;for(var i=0;i<state.jumps.length;i++)sum+=state.jumps[i];
+      unstable=(sum/state.jumps.length)>20;
+    }
+    if(unstable||bad){
+      state.spinHinted=true;
+      var hm='لف حوالين نفسك ببطء مرة واحدة.';
+      setStatus(hm);speak(hm,true);
+    }
+  }
   if(state.heading==null)state.heading=h;
   else{
     var dd=diffAngle(h,state.heading);
@@ -220,7 +239,7 @@ function currentDiff(){
 function tick(){
   var now=Date.now();
   if(state.heading!=null&&now-state.lastHeadingAt>4000){
-    setStatus('البوصلة وقفت. حرّك الموبايل على شكل ٨ وخليه مفرود.');
+    setStatus('البوصلة وقفت. حرّك الموبايل شوية وخليه مفرود.');
   }
   var d=currentDiff();
   if(d==null){
@@ -262,7 +281,7 @@ function start(){
   if(state.running){stop();return}
   ensureAudio();
   if(window.speechSynthesis){speechSynthesis.getVoices();}
-  state.running=true;state.startAt=Date.now();state.warnedNoCompass=false;state.heading=null;state.lastZone='';
+  state.running=true;state.startAt=Date.now();state.warnedNoCompass=false;state.heading=null;state.jumps=[];state.lastRaw=null;state.spinHinted=false;state.lastZone='';
   startBtn.textContent='إيقاف تحديد القبلة';startBtn.setAttribute('aria-label','إيقاف تحديد القبلة');startBtn.classList.add('on');
   setStatus('جاري تحديد موقعك والبوصلة...');
   function listen(){
@@ -278,7 +297,7 @@ function start(){
     state.watchId=navigator.geolocation.watchPosition(onPos,onPosErr,{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
   }else{setStatus('المتصفح ده مش بيدعم الموقع.');}
   state.tick=setInterval(tick,300);
-  speak('جاري البدء. حرّك الموبايل على شكل ٨ لمعايرة البوصلة، وامسكه مفرود. وابعد عن الحديد والمغناطيس.');
+  speak('جاري البدء. امسك الموبايل مفرود، وابعد عن الحديد والمغناطيس.');
 }
 function stop(){
   state.running=false;
