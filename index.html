@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اتجاه القبلة بالصوت للمكفوفين وضعاف البصر</title>
+<meta name="description" content="بوصلة قبلة تتكلم بالعربي: تقولك لف يمين أو لف شمال حتى توصل لاتجاه القبلة، مع نغمات واهتزاز. مناسبة للمكفوفين وضعاف البصر وتعمل مع TalkBack. مجانية بدون تحميل.">
+<meta name="keywords" content="اتجاه القبلة, القبلة بالصوت, بوصلة القبلة للمكفوفين, تحديد القبلة بالصوت, قبلة TalkBack, ضعاف البصر">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ar_EG">
+<meta property="og:title" content="اتجاه القبلة بالصوت للمكفوفين وضعاف البصر">
+<meta property="og:description" content="بوصلة قبلة تتكلم بالعربي مع نغمات واهتزاز، مناسبة للمكفوفين وTalkBack.">
+<meta name="robots" content="index,follow">
+<style>
+:root{color-scheme:dark}
+body{font-family:sans-serif;margin:0;padding:16px;background:#000;color:#fff;font-size:22px;line-height:1.6}
+h1{font-size:28px;margin:0 0 12px;color:#fff}
+button{font-family:inherit;font-size:28px;padding:28px 12px;width:100%;border:3px solid #fff;border-radius:16px;background:#ffd400;color:#000;margin:10px 0;font-weight:bold;cursor:pointer}
+button:focus-visible{outline:4px solid #4dd0ff;outline-offset:3px}
+button.start.on{background:#5cff5c;color:#000}
+button.small{font-size:22px;padding:16px 12px;background:#222;color:#fff}
+button.tog{font-size:22px;padding:18px 12px;text-align:start;background:#111;color:#fff;border:3px solid #fff}
+button.tog.on{background:#0b3d0b;border-color:#5cff5c}
+button.tog.off{background:#3d0b0b;border-color:#ff7b7b}
+#status{border:3px solid #fff;border-radius:12px;padding:16px;margin:12px 0;min-height:3em;font-weight:bold;background:#111;color:#fff}
+p.note{font-size:19px;color:#e6e6e6}
+h2{font-size:24px;margin:16px 0 4px}
+</style>
+</head>
+<body>
+<main>
+<h1>القبلة بالصوت</h1>
+<button id="start" class="start" type="button" aria-label="ابدأ تحديد القبلة">ابدأ تحديد القبلة</button>
+<div id="status">اضغط الزر الكبير للبدء. امسك الموبايل مفرود أفقيا في يدك.</div>
+<h2>الإعدادات</h2>
+<button id="optSpeech" class="tog on" type="button"></button>
+<button id="optTone" class="tog on" type="button"></button>
+<button id="optVib" class="tog on" type="button"></button>
+<button class="small" id="say" type="button" aria-label="قل لي الاتجاه الآن">قل لي الاتجاه الآن</button>
+<button class="small" id="test" type="button" aria-label="جرّب الصوت والنغمة والاهتزاز">جرّب الصوت والنغمة والاهتزاز</button>
+<p class="note">قبل الاستخدام: حرّك الموبايل في الهوا على شكل رقم ٨ كذا مرة لمعايرة البوصلة، وابعد عن الحديد والمغناطيس وغطاء الموبايل المغناطيسي. خلي الشاشة مفتوحة طول ما بتستخدمه.</p>
+<p class="note" id="info"></p>
+</main>
+<script>
+(function(){
+'use strict';
+var KAABA={lat:21.4225,lon:39.8262};
+function rad(d){return d*Math.PI/180}
+function deg(r){return r*180/Math.PI}
+// initial great-circle bearing from (lat,lon) to the Kaaba, 0-360 clockwise from true north
+function qiblaBearing(lat,lon){
+  var p1=rad(lat),p2=rad(KAABA.lat),dl=rad(KAABA.lon-lon);
+  var y=Math.sin(dl)*Math.cos(p2);
+  var x=Math.cos(p1)*Math.sin(p2)-Math.sin(p1)*Math.cos(p2)*Math.cos(dl);
+  return (deg(Math.atan2(y,x))+360)%360;
+}
+// signed difference target-heading in (-180,180]; positive = turn right
+function diffAngle(target,heading){
+  var d=((target-heading)%360+540)%360-180;
+  return d===-180?180:d;
+}
+// heading from alpha,beta,gamma (degrees, W3C Z-X'-Y'' angles, alpha measured from north).
+// World axes: x=East, y=North. Flat phone: use the top edge. Upright phone: use the back camera direction.
+function headingFromEuler(alpha,beta,gamma){
+  var a=rad(alpha),b=rad(beta),g=rad(gamma);
+  var cA=Math.cos(a),sA=Math.sin(a),cB=Math.cos(b),sB=Math.sin(b),cG=Math.cos(g),sG=Math.sin(g);
+  var tx=-sA*cB, ty=cA*cB;                       // device top edge, horizontal part
+  var bx=-(cA*sG+sA*sB*cG), by=-(sA*sG-cA*sB*cG); // device back, horizontal part
+  var mt=Math.sqrt(tx*tx+ty*ty), mb=Math.sqrt(bx*bx+by*by);
+  var x=mt>=mb?tx:bx, y=mt>=mb?ty:by;
+  var h=deg(Math.atan2(x,y));
+  return (h+360)%360;
+}
+var ALIGNED=5;
+// returns {zone, text, side}
+function guidance(d){
+  var a=Math.abs(d);
+  if(a<=ALIGNED)return {zone:'ok',side:0,text:'أنت في اتجاه القبلة'};
+  var side=d>0?1:-1, w=d>0?'يمين':'شمال';
+  if(a<=20)return {zone:'near',side:side,text:'لف '+w+' قليلا'};
+  if(a<=60)return {zone:'mid',side:side,text:'لف '+w};
+  if(a<=120)return {zone:'far',side:side,text:'لف '+w+' كتير'};
+  return {zone:'back',side:side,text:'لف '+w+' كتير، أنت ماشي عكس القبلة تقريبا'};
+}
+// beep interval ms by angle
+function beepInterval(a){
+  if(a<=ALIGNED)return 0; // continuous
+  return Math.round(250+Math.min(a,180)/180*1000);
+}
+function vibPattern(a){
+  if(a<=ALIGNED)return [400];
+  var on=Math.max(30,Math.round(200-a));
+  return [on];
+}
+// score an installed voice: Arabic only. Prefer Egypt, then Saudi/other Arabic; prefer network/neural/Google/enhanced voices.
+function voiceScore(v){
+  var lang=String(v&&v.lang||'').replace('_','-').toLowerCase();
+  if(lang.indexOf('ar')!==0||(lang.length>2&&lang.charAt(2)!=='-'))return -1;
+  var sc=10;
+  if(lang==='ar-eg')sc+=30;else if(lang==='ar-sa')sc+=20;else if(lang!=='ar')sc+=10;
+  var n=String(v.name||'').toLowerCase();
+  if(/neural|premium|enhanced|natural|wavenet/.test(n))sc+=25;
+  if(/google/.test(n))sc+=15;
+  if(v.localService===false)sc+=10;
+  return sc;
+}
+function bestVoice(list){
+  var best=null,bs=-1;
+  for(var i=0;i<list.length;i++){var s=voiceScore(list[i]);if(s>bs){bs=s;best=list[i]}}
+  return bs>=0?best:null;
+}
+var api={voiceScore:voiceScore,bestVoice:bestVoice,qiblaBearing:qiblaBearing,diffAngle:diffAngle,headingFromEuler:headingFromEuler,guidance:guidance,beepInterval:beepInterval,vibPattern:vibPattern};
+if(typeof window==='undefined'){module.exports=api;return}
+window.__qibla=api;
+
+var $=function(id){return document.getElementById(id)};
+var opts={optSpeech:{on:true,name:'الكلام'},optTone:{on:true,name:'النغمات'},optVib:{on:true,name:'الاهتزاز'}};
+function renderOpt(id){
+  var o=opts[id],el=$(id),t=o.name+': '+(o.on?'شغال. اضغط لإيقافه':'موقوف. اضغط لتشغيله');
+  el.textContent=t;el.setAttribute('aria-label',t);
+  el.classList.toggle('on',o.on);el.classList.toggle('off',!o.on);
+}
+function isOn(id){return opts[id].on}
+Object.keys(opts).forEach(function(id){
+  renderOpt(id);
+  $(id).addEventListener('click',function(){
+    opts[id].on=!opts[id].on;renderOpt(id);
+    if(id==='optTone'&&!opts[id].on)stopContinuous();
+    if(id==='optSpeech'&&!opts[id].on&&window.speechSynthesis)speechSynthesis.cancel();
+  });
+});
+var statusEl=$('status'),startBtn=$('start');
+var state={running:false,pos:null,bearing:null,heading:null,lastHeadingAt:0,lastSpoken:'',lastSpokeAt:0,lastZone:'',lastBeepAt:0,lastVibAt:0,watchId:null,tick:null,alignedSince:0,lastAlignedSpeech:0};
+var actx=null,osc=null,gainNode=null,panner=null,continuousOn=false;
+
+function setStatus(t){statusEl.textContent=t}
+function pickVoice(){
+  if(!window.speechSynthesis)return null;
+  return bestVoice(speechSynthesis.getVoices()||[]);
+}
+function speak(text,force){
+  if(!window.speechSynthesis||(!isOn('optSpeech')&&!force))return;
+  try{
+    speechSynthesis.cancel();
+    var u=new SpeechSynthesisUtterance(text);
+    var v=pickVoice();
+    u.lang=v?v.lang:'ar-EG';
+    if(v)u.voice=v;
+    u.rate=0.95;
+    speechSynthesis.speak(u);
+    state.lastSpoken=text;state.lastSpokeAt=Date.now();
+  }catch(e){}
+}
+function ensureAudio(){
+  if(!actx){
+    var AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC)return false;
+    actx=new AC();
+  }
+  if(actx.state==='suspended')actx.resume();
+  return true;
+}
+function beep(freq,dur,pan){
+  if(!ensureAudio())return;
+  var o=actx.createOscillator(),g=actx.createGain();
+  o.type='sine';o.frequency.value=freq;
+  var node=g;
+  if(actx.createStereoPanner){var p=actx.createStereoPanner();p.pan.value=pan||0;g.connect(p);p.connect(actx.destination)}else g.connect(actx.destination);
+  var t=actx.currentTime;
+  g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.4,t+0.01);
+  g.gain.setValueAtTime(0.4,t+dur-0.02);g.gain.linearRampToValueAtTime(0,t+dur);
+  o.connect(g);o.start(t);o.stop(t+dur+0.02);
+}
+function startContinuous(){
+  if(continuousOn||!ensureAudio())return;
+  osc=actx.createOscillator();gainNode=actx.createGain();
+  osc.type='sine';osc.frequency.value=880;gainNode.gain.value=0.25;
+  osc.connect(gainNode);gainNode.connect(actx.destination);osc.start();continuousOn=true;
+}
+function stopContinuous(){
+  if(!continuousOn)return;
+  try{osc.stop()}catch(e){}
+  continuousOn=false;
+}
+function vibrate(p){if(navigator.vibrate&&isOn('optVib')){try{navigator.vibrate(p)}catch(e){}}}
+
+function onOrientation(e){
+  var h=null;
+  if(typeof e.webkitCompassHeading==='number'&&!isNaN(e.webkitCompassHeading)){
+    h=e.webkitCompassHeading;
+  }else if(e.alpha!=null&&e.beta!=null&&e.gamma!=null){
+    // Android Chrome: only trust absolute values
+    if(e.type==='deviceorientationabsolute'||e.absolute===true){
+      h=headingFromEuler(e.alpha,e.beta,e.gamma);
+    }
+  }
+  if(h==null)return;
+  if(state.heading==null)state.heading=h;
+  else{
+    var dd=diffAngle(h,state.heading);
+    state.heading=(state.heading+dd*0.3+360)%360; // smoothing
+  }
+  state.lastHeadingAt=Date.now();
+}
+function onPos(p){
+  state.pos={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy};
+  state.bearing=qiblaBearing(state.pos.lat,state.pos.lon);
+}
+function onPosErr(err){
+  var msg='ما قدرتش أعرف موقعك. ';
+  if(err&&err.code===1)msg+='لازم تسمح للموقع من إعدادات الكروم للموقع ده، وبعدين اضغط ابدأ تاني.';
+  else msg+='افتح خدمة الموقع GPS وجرب في مكان مفتوح.';
+  setStatus(msg);speak(msg,true);
+}
+function currentDiff(){
+  if(state.heading==null||state.bearing==null)return null;
+  return diffAngle(state.bearing,state.heading);
+}
+function tick(){
+  var now=Date.now();
+  if(state.heading!=null&&now-state.lastHeadingAt>4000){
+    setStatus('البوصلة وقفت. حرّك الموبايل على شكل ٨ وخليه مفرود.');
+  }
+  var d=currentDiff();
+  if(d==null){
+    if(state.bearing!=null&&state.heading==null&&now-state.startAt>5000&&!state.warnedNoCompass){
+      state.warnedNoCompass=true;
+      var m='البوصلة مش شغالة على الموبايل ده أو المتصفح ده. جرب كروم واسمح بالحساسات.';
+      setStatus(m);speak(m,true);
+    }
+    return;
+  }
+  var a=Math.abs(d),g=guidance(d);
+  setStatus(g.text+' ('+Math.round(a)+' درجة). اتجاه القبلة '+Math.round(state.bearing)+' درجة من الشمال.');
+  // speech: on zone change, or every 3s while not aligned; aligned: say once on entering, then again after 10s
+  if(isOn('optSpeech')){
+    if(g.zone==='ok'){
+      if(state.lastZone!=='ok'||now-state.lastAlignedSpeech>10000){speak(g.text);state.lastAlignedSpeech=now}
+    }else if(g.zone!==state.lastZone||(g.text!==state.lastSpoken&&now-state.lastSpokeAt>2500)||now-state.lastSpokeAt>4000){
+      if(now-state.lastSpokeAt>1200||g.zone!==state.lastZone)speak(g.text);
+    }
+  }
+  // tones
+  if(isOn('optTone')){
+    if(g.zone==='ok')startContinuous();
+    else{
+      stopContinuous();
+      var iv=beepInterval(a);
+      if(now-state.lastBeepAt>=iv){
+        beep(500+Math.max(0,180-a)*3,0.12,g.side*0.9);
+        state.lastBeepAt=now;
+      }
+    }
+  }else stopContinuous();
+  // vibration
+  var vi=g.zone==='ok'?600:beepInterval(a);
+  if(now-state.lastVibAt>=vi){vibrate(vibPattern(a));state.lastVibAt=now}
+  state.lastZone=g.zone;
+}
+function start(){
+  if(state.running){stop();return}
+  ensureAudio();
+  if(window.speechSynthesis){speechSynthesis.getVoices();}
+  state.running=true;state.startAt=Date.now();state.warnedNoCompass=false;state.heading=null;state.lastZone='';
+  startBtn.textContent='إيقاف تحديد القبلة';startBtn.setAttribute('aria-label','إيقاف تحديد القبلة');startBtn.classList.add('on');
+  setStatus('جاري تحديد موقعك والبوصلة...');
+  function listen(){
+    window.addEventListener('deviceorientationabsolute',onOrientation,true);
+    window.addEventListener('deviceorientation',onOrientation,true);
+  }
+  if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+    DeviceOrientationEvent.requestPermission().then(function(r){
+      if(r==='granted')listen();else{setStatus('لازم تسمح لحساسات الحركة.');}
+    }).catch(function(){setStatus('ما قدرتش أشغل حساسات الحركة.')});
+  }else listen();
+  if(navigator.geolocation){
+    state.watchId=navigator.geolocation.watchPosition(onPos,onPosErr,{enableHighAccuracy:true,maximumAge:5000,timeout:20000});
+  }else{setStatus('المتصفح ده مش بيدعم الموقع.');}
+  state.tick=setInterval(tick,300);
+  speak('جاري البدء. حرّك الموبايل على شكل ٨ لمعايرة البوصلة، وامسكه مفرود. وابعد عن الحديد والمغناطيس.');
+}
+function stop(){
+  state.running=false;
+  clearInterval(state.tick);
+  if(state.watchId!=null&&navigator.geolocation)navigator.geolocation.clearWatch(state.watchId);
+  window.removeEventListener('deviceorientationabsolute',onOrientation,true);
+  window.removeEventListener('deviceorientation',onOrientation,true);
+  stopContinuous();
+  if(window.speechSynthesis)speechSynthesis.cancel();
+  startBtn.textContent='ابدأ تحديد القبلة';startBtn.setAttribute('aria-label','ابدأ تحديد القبلة');startBtn.classList.remove('on');
+  setStatus('وقفت. اضغط الزر الكبير للبدء.');
+}
+if(window.speechSynthesis&&speechSynthesis.addEventListener)speechSynthesis.addEventListener('voiceschanged',function(){speechSynthesis.getVoices()});
+startBtn.addEventListener('click',start);
+$('say').addEventListener('click',function(){
+  var d=currentDiff();
+  if(d==null){speak('لسه ما عرفتش الاتجاه. اضغط ابدأ وانتظر.',true);return}
+  speak(guidance(d).text+'. '+Math.round(Math.abs(d))+' درجة.',true);
+});
+$('test').addEventListener('click',function(){
+  ensureAudio();
+  speak('لف يمين قليلا',true);
+  beep(700,0.3,0.9);setTimeout(function(){beep(500,0.3,-0.9)},500);
+  if(navigator.vibrate)navigator.vibrate([200,100,200]);
+  var inf=[];
+  if(!window.speechSynthesis)inf.push('الكلام مش مدعوم في المتصفح ده.');
+  else if(!pickVoice())inf.push('مفيش صوت عربي ظاهر على الموبايل. لو ما سمعتش الكلام، نزّل صوت عربي من إعدادات تحويل النص إلى كلام في الموبايل.');
+  if(!navigator.vibrate)inf.push('الاهتزاز مش مدعوم في المتصفح ده.');
+  $('info').textContent=inf.join(' ');
+});
+if(!window.isSecureContext)$('info').textContent='تنبيه: الصفحة مش على رابط آمن HTTPS، فالموقع والبوصلة مش هيشتغلوا.';
+})();
+</script>
+</body>
+</html>
