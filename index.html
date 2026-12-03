@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>اتجاه القبلة بالصوت للمكفوفين وضعاف البصر</title>
-<meta name="description" content="بوصلة قبلة تتكلم بالعربي: تقولك لف يمين أو لف شمال حتى توصل لاتجاه القبلة، مع نغمات واهتزاز. مناسبة للمكفوفين وضعاف البصر وتعمل مع TalkBack. مجانية بدون تحميل.">
+<title>تحديد القبلة بالصوت متوافق مع قارئ الشاشة للمكفوفين</title>
+<meta name="description" content="تحديد القبلة بالصوت، متوافق مع قارئ الشاشة للمكفوفين. بوصلة قبلة تتكلم بالعربي: تقولك لف يمين أو لف شمال حتى توصل لاتجاه القبلة، مع نغمات واهتزاز. مناسبة للمكفوفين وضعاف البصر وتعمل مع TalkBack. مجانية بدون تحميل.">
 <meta name="keywords" content="اتجاه القبلة, القبلة بالصوت, بوصلة القبلة للمكفوفين, تحديد القبلة بالصوت, قبلة TalkBack, ضعاف البصر">
 <meta name="theme-color" content="#000000">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="ar_EG">
-<meta property="og:title" content="اتجاه القبلة بالصوت للمكفوفين وضعاف البصر">
-<meta property="og:description" content="بوصلة قبلة تتكلم بالعربي مع نغمات واهتزاز، مناسبة للمكفوفين وTalkBack.">
+<meta property="og:title" content="تحديد القبلة بالصوت متوافق مع قارئ الشاشة للمكفوفين">
+<meta property="og:description" content="تحديد القبلة بالصوت، متوافق مع قارئ الشاشة للمكفوفين. بوصلة قبلة تتكلم بالعربي مع نغمات واهتزاز، مناسبة للمكفوفين وTalkBack.">
 <meta name="robots" content="index,follow">
 <style>
 :root{color-scheme:dark}
@@ -24,6 +24,7 @@ button.tog{font-size:22px;padding:18px 12px;text-align:start;background:#111;col
 button.tog.on{background:#0b3d0b;border-color:#5cff5c}
 button.tog.off{background:#3d0b0b;border-color:#ff7b7b}
 #status{border:3px solid #fff;border-radius:12px;padding:16px;margin:12px 0;min-height:3em;font-weight:bold;background:#111;color:#fff}
+#numHead .sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 p.note{font-size:19px;color:#e6e6e6}
 h2{font-size:24px;margin:16px 0 4px}
 button.start{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:180px}
@@ -47,7 +48,7 @@ button.tog.off svg{opacity:.75}
 <h1>القبلة بالصوت</h1>
 <button id="start" class="start" type="button" aria-label="ابدأ تحديد القبلة"></button>
 <div id="status">اضغط الزر الكبير للبدء. امسك الموبايل مفرود أفقيا في يدك.</div>
-<div id="nums" role="group" aria-label="الأرقام"><div><span class="k">اتجاهك الحالي</span><span class="v" id="numHead">--</span></div><div><span class="k">اتجاه القبلة</span><span class="v" id="numQibla">--</span></div></div>
+<div id="nums" role="group" aria-label="الأرقام"><div id="headBox" tabindex="0" role="status" aria-live="polite" aria-atomic="true"><span class="k">اتجاهك الحالي</span><span class="v" id="numHead">--</span></div><div><span class="k">اتجاه القبلة</span><span class="v" id="numQibla">--</span></div></div>
 <h2>الإعدادات</h2>
 <div id="togs">
 <button id="optSpeech" class="tog on" type="button"></button>
@@ -265,9 +266,15 @@ function onPosErr(err){
   setStatus(msg);speak(msg,true);
 }
 setStartBtn(false);
+var lastShownHead=null,lastNumAt=0;
 function showNums(){
   var h=document.getElementById('numHead'),q=document.getElementById('numQibla');
-  h.textContent=state.heading==null?'--':Math.round(state.heading)%360+'°';
+  var hv=state.heading==null?null:Math.round(state.heading)%360;
+  var nowT=Date.now();
+  if(hv!==lastShownHead&&(hv==null||nowT-lastNumAt>=1200)){
+    lastShownHead=hv;lastNumAt=nowT;
+    h.innerHTML=hv==null?'--':hv+'<span aria-hidden="true">°</span><span class="sr"> درجة</span>';
+  }
   q.textContent=state.bearing==null?'--':Math.round(state.bearing)%360+'°';
 }
 function currentDiff(){
@@ -284,7 +291,7 @@ function tick(){
   if(d==null){
     if(state.bearing!=null&&state.heading==null&&now-state.startAt>5000&&!state.warnedNoCompass){
       state.warnedNoCompass=true;
-      var m='البوصلة مش شغالة على الموبايل ده أو المتصفح ده. جرب كروم واسمح بالحساسات.';
+      var m='تأكد من تشغيل الموقع والسماح بالحساسات، ثم هز الهاتف وانتظر لحظات حتى يتحدد اتجاه القبلة';
       setStatus(m);speak(m,true);
     }
     return;
@@ -346,7 +353,7 @@ function stop(){
   window.removeEventListener('deviceorientation',onOrientation,true);
   stopContinuous();
   if(window.speechSynthesis)speechSynthesis.cancel();
-  setStartBtn(false);document.getElementById('numHead').textContent='--';
+  setStartBtn(false);document.getElementById('numHead').textContent='--';lastShownHead=null;
   setStatus('وقفت. اضغط الزر الكبير للبدء.');
 }
 if(window.speechSynthesis&&speechSynthesis.addEventListener)speechSynthesis.addEventListener('voiceschanged',function(){speechSynthesis.getVoices()});
