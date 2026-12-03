@@ -50,6 +50,7 @@ button.tog.off svg{opacity:.75}
 <main>
 <h1>القبلة بالصوت</h1>
 <button id="start" class="start" type="button" aria-label="ابدأ تحديد القبلة"></button>
+<div id="alertLive" role="status" aria-live="assertive" aria-atomic="true" style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap"></div>
 <div id="status">اضغط الزر الكبير للبدء. امسك الموبايل مفرود أفقيا في يدك.</div>
 <div id="nums" role="group" aria-label="الأرقام"><div id="headBox" tabindex="0" role="status" aria-live="polite" aria-atomic="true"><span class="k">اتجاهك الحالي</span><span class="v" id="numHead">--</span></div><div><span class="k">اتجاه القبلة</span><span class="v" id="numQibla">--</span></div></div>
 <h2>الإعدادات</h2>
@@ -93,11 +94,11 @@ function headingFromEuler(alpha,beta,gamma){
   var h=deg(Math.atan2(x,y));
   return (h+360)%360;
 }
-var ALIGNED=3,ALIGNED_LEAVE=6; // hysteresis: enter facing at 3, leave only beyond 6
+var ALIGNED=4; // facing the qibla when |difference| <= 4 degrees (around the GPS-computed bearing)
 // returns {zone, text, side}
-function guidance(d,wasOk){
+function guidance(d){
   var a=Math.abs(d);
-  if(a<=(wasOk?ALIGNED_LEAVE:ALIGNED))return {zone:'ok',side:0,text:'أنت في اتجاه القبلة'};
+  if(a<=ALIGNED)return {zone:'ok',side:0,text:'أنت في اتجاه القبلة'};
   var side=d>0?1:-1, w=d>0?'يمين':'شمال';
   if(a<=20)return {zone:'near',side:side,text:'لف '+w+' قليلا'};
   if(a<=60)return {zone:'mid',side:side,text:'لف '+w};
@@ -167,7 +168,7 @@ Object.keys(opts).forEach(function(id){
   });
 });
 var statusEl=$('status'),startBtn=$('start');
-var state={running:false,pos:null,bearing:null,heading:null,lastHeadingAt:0,lastSpoken:'',lastSpokeAt:0,lastZone:'',lastBeepAt:0,lastVibAt:0,watchId:null,tick:null,alignedSince:0,lastAlignedSpeech:0,jumps:[],spinHinted:false,lastRaw:null};
+var state={running:false,pos:null,bearing:null,heading:null,lastHeadingAt:0,lastSpoken:'',lastSpokeAt:0,lastZone:'',lastBeepAt:0,lastVibAt:0,watchId:null,tick:null,alignedSince:0,lastAlignedSpeech:0,announcedOk:null,lastAnnAt:0,exitAt:0,annFlip:false,jumps:[],spinHinted:false,lastRaw:null};
 var actx=null,osc=null,gainNode=null,panner=null,continuousOn=false;
 
 function setStatus(t){statusEl.textContent=t}
@@ -274,7 +275,7 @@ function showNums(){
   var h=document.getElementById('numHead'),q=document.getElementById('numQibla');
   var hv=state.heading==null?null:Math.round(state.heading)%360;
   var nowT=Date.now();
-  if(hv!==lastShownHead&&(hv==null||nowT-lastNumAt>=1200)){
+  if(hv!==lastShownHead&&(hv==null||nowT-lastNumAt>=400)){
     lastShownHead=hv;lastNumAt=nowT;
     h.innerHTML=hv==null?'--':hv+'<span aria-hidden="true">°</span><span class="sr"> درجة</span>';
   }
@@ -299,12 +300,28 @@ function tick(){
     }
     return;
   }
-  var a=Math.abs(d),g=guidance(d,state.lastZone==='ok');
-  setStatus(g.text+' ('+Math.round(a)+' درجة). اتجاه القبلة '+Math.round(state.bearing)+' درجة من الشمال.');
+  var a=Math.abs(d),g=guidance(d);
+  var inside=g.zone==='ok';
+  // crossing announcements (entry/exit), debounced to one per 1.5 s, no duplicates
+  var ann=null;
+  if(state.announcedOk===null){state.announcedOk=inside;if(inside)ann='أنت في اتجاه القبلة';state.lastAnnAt=inside?now:0}
+  else if(inside!==state.announcedOk&&now-state.lastAnnAt>=1500){
+    state.announcedOk=inside;state.lastAnnAt=now;
+    ann=inside?'أنت في اتجاه القبلة':'خرجت من اتجاه القبلة';
+    if(!inside)state.exitAt=now;
+  }
+  if(ann){
+    state.annFlip=!state.annFlip;
+    var al=document.getElementById('alertLive');al.textContent=ann+(state.annFlip?'.':'');
+    if(inside)state.lastAlignedSpeech=now;
+    if(isOn('optSpeech'))speak(ann);
+  }
+  var pre=(!inside&&now-state.exitAt<3000&&state.exitAt>0)?'خرجت من اتجاه القبلة. ':'';
+  setStatus(pre+g.text+' ('+Math.round(a)+' درجة). اتجاه القبلة '+Math.round(state.bearing)+' درجة من الشمال.');
   // speech: on zone change, or every 3s while not aligned; aligned: say once on entering, then again after 10s
-  if(isOn('optSpeech')){
+  if(isOn('optSpeech')&&!ann&&now-state.lastAnnAt>2500){
     if(g.zone==='ok'){
-      if(state.lastZone!=='ok'||now-state.lastAlignedSpeech>10000){speak(g.text);state.lastAlignedSpeech=now}
+      if(now-state.lastAlignedSpeech>10000){speak(g.text);state.lastAlignedSpeech=now}
     }else if(g.zone!==state.lastZone||(g.text!==state.lastSpoken&&now-state.lastSpokeAt>2500)||now-state.lastSpokeAt>4000){
       if(now-state.lastSpokeAt>1200||g.zone!==state.lastZone)speak(g.text);
     }
@@ -330,7 +347,7 @@ function start(){
   if(state.running){stop();return}
   ensureAudio();
   if(window.speechSynthesis){speechSynthesis.getVoices();}
-  state.running=true;state.startAt=Date.now();state.warnedNoCompass=false;state.heading=null;state.jumps=[];state.lastRaw=null;state.spinHinted=false;state.lastZone='';
+  state.running=true;state.startAt=Date.now();state.warnedNoCompass=false;state.heading=null;state.jumps=[];state.lastRaw=null;state.spinHinted=false;state.lastZone='';state.announcedOk=null;state.lastAnnAt=0;state.exitAt=0;
   setStartBtn(true);
   setStatus('جاري تحديد موقعك والبوصلة...');
   function listen(){
@@ -364,7 +381,7 @@ startBtn.addEventListener('click',start);
 $('say').addEventListener('click',function(){
   var d=currentDiff();
   if(d==null){speak('لسه ما عرفتش الاتجاه. اضغط ابدأ وانتظر.',true);return}
-  speak(guidance(d,state.lastZone==='ok').text+'. '+Math.round(Math.abs(d))+' درجة.',true);
+  speak(guidance(d).text+'. '+Math.round(Math.abs(d))+' درجة.',true);
 });
 $('test').addEventListener('click',function(){
   ensureAudio();
