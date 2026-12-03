@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://qibla-voice.github.io/sitemap.xml
